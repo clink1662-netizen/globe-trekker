@@ -1,0 +1,412 @@
+import { useRef, useEffect, useCallback } from 'react';
+import * as THREE from 'three';
+import gsap from 'gsap';
+import { Airport, latLonToVector3, generateGreatCirclePoints } from '@/lib/flightCalculations';
+import earthTexture from '@/assets/earth-texture.jpg';
+interface GlobeProps {
+  fromAirport: Airport | null;
+  toAirport: Airport | null;
+  onAnimationComplete?: () => void;
+  isAnimating: boolean;
+  setIsAnimating: (value: boolean) => void;
+}
+
+const GLOBE_RADIUS = 5;
+const SEGMENTS = 64;
+
+export default function Globe({ 
+  fromAirport, 
+  toAirport, 
+  onAnimationComplete,
+  isAnimating,
+  setIsAnimating 
+}: GlobeProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const globeRef = useRef<THREE.Mesh | null>(null);
+  const flightPathRef = useRef<THREE.Line | null>(null);
+  const planeRef = useRef<THREE.Mesh | null>(null);
+  const markersGroupRef = useRef<THREE.Group | null>(null);
+  const animationFrameRef = useRef<number>(0);
+  const isDragging = useRef(false);
+  const previousMousePosition = useRef({ x: 0, y: 0 });
+  const autoRotate = useRef(true);
+  const targetRotation = useRef({ x: 0, y: 0 });
+
+  // Initialize Three.js scene
+  useEffect(() => {
+    if (!containerRef.current) return;
+
+    // Scene setup
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    // Camera setup
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      containerRef.current.clientWidth / containerRef.current.clientHeight,
+      0.1,
+      1000
+    );
+    camera.position.z = 18;
+    cameraRef.current = camera;
+
+    // Renderer setup
+    const renderer = new THREE.WebGLRenderer({ 
+      antialias: true, 
+      alpha: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x000000, 0);
+    containerRef.current.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+    scene.add(ambientLight);
+
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+    directionalLight.position.set(5, 3, 5);
+    scene.add(directionalLight);
+
+    const backLight = new THREE.DirectionalLight(0x0ea5e9, 0.3);
+    backLight.position.set(-5, -3, -5);
+    scene.add(backLight);
+
+    // Create globe with Earth texture
+    const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, SEGMENTS, SEGMENTS);
+    
+    // Load Earth texture
+    const textureLoader = new THREE.TextureLoader();
+    const earthMap = textureLoader.load(earthTexture);
+    earthMap.colorSpace = THREE.SRGBColorSpace;
+    
+    const globeMaterial = new THREE.MeshPhongMaterial({
+      map: earthMap,
+      bumpScale: 0.05,
+      shininess: 5,
+    });
+
+    const globe = new THREE.Mesh(globeGeometry, globeMaterial);
+    scene.add(globe);
+    globeRef.current = globe;
+
+    // Add atmosphere glow
+    const atmosphereGeometry = new THREE.SphereGeometry(GLOBE_RADIUS * 1.15, SEGMENTS, SEGMENTS);
+    const atmosphereMaterial = new THREE.ShaderMaterial({
+      vertexShader: `
+        varying vec3 vNormal;
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vNormal;
+        void main() {
+          float intensity = pow(0.7 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 2.0);
+          gl_FragColor = vec4(0.22, 0.74, 0.97, 1.0) * intensity;
+        }
+      `,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      transparent: true,
+    });
+    const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial);
+    scene.add(atmosphere);
+
+    // Markers group
+    const markersGroup = new THREE.Group();
+    scene.add(markersGroup);
+    markersGroupRef.current = markersGroup;
+
+    // Stars background
+    const starsGeometry = new THREE.BufferGeometry();
+    const starsMaterial = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.05,
+      transparent: true,
+      opacity: 0.8,
+    });
+
+    const starsVertices = [];
+    for (let i = 0; i < 2000; i++) {
+      const x = (Math.random() - 0.5) * 200;
+      const y = (Math.random() - 0.5) * 200;
+      const z = (Math.random() - 0.5) * 200;
+      starsVertices.push(x, y, z);
+    }
+
+    starsGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starsVertices, 3));
+    const stars = new THREE.Points(starsGeometry, starsMaterial);
+    scene.add(stars);
+
+    // Animation loop
+    const animate = () => {
+      animationFrameRef.current = requestAnimationFrame(animate);
+
+      if (autoRotate.current && globeRef.current) {
+        globeRef.current.rotation.y += 0.001;
+      }
+
+      // Smooth rotation towards target
+      if (globeRef.current) {
+        globeRef.current.rotation.x += (targetRotation.current.x - globeRef.current.rotation.x) * 0.05;
+      }
+
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    // Handle resize
+    const handleResize = () => {
+      if (!containerRef.current || !camera || !renderer) return;
+      camera.aspect = containerRef.current.clientWidth / containerRef.current.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
+    };
+    window.addEventListener('resize', handleResize);
+
+    // Mouse controls
+    const handleMouseDown = (e: MouseEvent) => {
+      isDragging.current = true;
+      autoRotate.current = false;
+      previousMousePosition.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDragging.current || !globeRef.current) return;
+
+      const deltaX = e.clientX - previousMousePosition.current.x;
+      const deltaY = e.clientY - previousMousePosition.current.y;
+
+      globeRef.current.rotation.y += deltaX * 0.005;
+      targetRotation.current.x = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, 
+        targetRotation.current.x + deltaY * 0.005));
+
+      previousMousePosition.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const handleMouseUp = () => {
+      isDragging.current = false;
+      setTimeout(() => {
+        autoRotate.current = true;
+      }, 2000);
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      camera.position.z = Math.max(10, Math.min(30, camera.position.z + e.deltaY * 0.01));
+    };
+
+    renderer.domElement.addEventListener('mousedown', handleMouseDown);
+    renderer.domElement.addEventListener('mousemove', handleMouseMove);
+    renderer.domElement.addEventListener('mouseup', handleMouseUp);
+    renderer.domElement.addEventListener('mouseleave', handleMouseUp);
+    renderer.domElement.addEventListener('wheel', handleWheel, { passive: false });
+
+    // Touch controls
+    const handleTouchStart = (e: TouchEvent) => {
+      isDragging.current = true;
+      autoRotate.current = false;
+      previousMousePosition.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (!isDragging.current || !globeRef.current) return;
+
+      const deltaX = e.touches[0].clientX - previousMousePosition.current.x;
+      const deltaY = e.touches[0].clientY - previousMousePosition.current.y;
+
+      globeRef.current.rotation.y += deltaX * 0.005;
+      targetRotation.current.x = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, 
+        targetRotation.current.x + deltaY * 0.005));
+
+      previousMousePosition.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+
+    const handleTouchEnd = () => {
+      isDragging.current = false;
+      setTimeout(() => {
+        autoRotate.current = true;
+      }, 2000);
+    };
+
+    renderer.domElement.addEventListener('touchstart', handleTouchStart);
+    renderer.domElement.addEventListener('touchmove', handleTouchMove);
+    renderer.domElement.addEventListener('touchend', handleTouchEnd);
+
+    // Cleanup
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('mousedown', handleMouseDown);
+      renderer.domElement.removeEventListener('mousemove', handleMouseMove);
+      renderer.domElement.removeEventListener('mouseup', handleMouseUp);
+      renderer.domElement.removeEventListener('mouseleave', handleMouseUp);
+      renderer.domElement.removeEventListener('wheel', handleWheel);
+      renderer.domElement.removeEventListener('touchstart', handleTouchStart);
+      renderer.domElement.removeEventListener('touchmove', handleTouchMove);
+      renderer.domElement.removeEventListener('touchend', handleTouchEnd);
+      cancelAnimationFrame(animationFrameRef.current);
+      containerRef.current?.removeChild(renderer.domElement);
+      renderer.dispose();
+    };
+  }, []);
+
+  // Create marker for airport
+  const createMarker = useCallback((airport: Airport, color: number) => {
+    const [x, y, z] = latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS);
+
+    // Outer glow
+    const glowGeometry = new THREE.SphereGeometry(0.12, 16, 16);
+    const glowMaterial = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.4,
+    });
+    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+    glow.position.set(x, y, z);
+
+    // Inner point
+    const pointGeometry = new THREE.SphereGeometry(0.06, 16, 16);
+    const pointMaterial = new THREE.MeshBasicMaterial({ color });
+    const point = new THREE.Mesh(pointGeometry, pointMaterial);
+    point.position.set(x, y, z);
+
+    const group = new THREE.Group();
+    group.add(glow);
+    group.add(point);
+
+    // Pulse animation
+    gsap.to(glow.scale, {
+      x: 1.5,
+      y: 1.5,
+      z: 1.5,
+      duration: 1,
+      repeat: -1,
+      yoyo: true,
+      ease: 'sine.inOut',
+    });
+
+    return group;
+  }, []);
+
+  // Update flight path when airports change
+  useEffect(() => {
+    if (!sceneRef.current || !markersGroupRef.current) return;
+
+    // Clear previous markers and path
+    while (markersGroupRef.current.children.length > 0) {
+      const child = markersGroupRef.current.children[0];
+      markersGroupRef.current.remove(child);
+    }
+
+    if (flightPathRef.current) {
+      sceneRef.current.remove(flightPathRef.current);
+      flightPathRef.current = null;
+    }
+
+    if (planeRef.current) {
+      sceneRef.current.remove(planeRef.current);
+      planeRef.current = null;
+    }
+
+    if (!fromAirport || !toAirport) return;
+
+    // Add markers
+    const fromMarker = createMarker(fromAirport, 0x22c55e);
+    const toMarker = createMarker(toAirport, 0xef4444);
+    markersGroupRef.current.add(fromMarker);
+    markersGroupRef.current.add(toMarker);
+
+    // Create flight path
+    const points = generateGreatCirclePoints(fromAirport, toAirport, 100, GLOBE_RADIUS, 0.2);
+    const curve = new THREE.CatmullRomCurve3(
+      points.map(p => new THREE.Vector3(p[0], p[1], p[2]))
+    );
+
+    const pathGeometry = new THREE.TubeGeometry(curve, 100, 0.02, 8, false);
+    const pathMaterial = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.8,
+    });
+    const flightPath = new THREE.Mesh(pathGeometry, pathMaterial);
+    sceneRef.current.add(flightPath);
+    flightPathRef.current = flightPath as unknown as THREE.Line;
+
+    // Create plane marker
+    const planeGeometry = new THREE.ConeGeometry(0.1, 0.25, 8);
+    const planeMaterial = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const plane = new THREE.Mesh(planeGeometry, planeMaterial);
+    sceneRef.current.add(plane);
+    planeRef.current = plane;
+
+    // Position plane at start
+    const startPos = curve.getPointAt(0);
+    plane.position.copy(startPos);
+
+    // Animate the plane along the path
+    if (isAnimating) {
+      const animationDuration = 4;
+      const progress = { value: 0 };
+
+      gsap.to(progress, {
+        value: 1,
+        duration: animationDuration,
+        ease: 'power1.inOut',
+        onUpdate: () => {
+          const point = curve.getPointAt(progress.value);
+          const tangent = curve.getTangentAt(progress.value);
+          
+          plane.position.copy(point);
+          
+          // Orient plane along path
+          const up = point.clone().normalize();
+          const forward = tangent.normalize();
+          const right = new THREE.Vector3().crossVectors(up, forward).normalize();
+          forward.crossVectors(right, up);
+          
+          const matrix = new THREE.Matrix4();
+          matrix.makeBasis(right, up, forward);
+          plane.setRotationFromMatrix(matrix);
+          plane.rotateX(Math.PI / 2);
+        },
+        onComplete: () => {
+          setIsAnimating(false);
+          onAnimationComplete?.();
+        },
+      });
+    }
+
+    // Focus camera on the route
+    autoRotate.current = false;
+    const midPoint = curve.getPointAt(0.5);
+    const targetAngleY = Math.atan2(midPoint.x, midPoint.z);
+    
+    if (globeRef.current) {
+      gsap.to(globeRef.current.rotation, {
+        y: -targetAngleY,
+        duration: 1.5,
+        ease: 'power2.out',
+        onComplete: () => {
+          setTimeout(() => {
+            autoRotate.current = true;
+          }, 3000);
+        },
+      });
+    }
+  }, [fromAirport, toAirport, isAnimating, createMarker, onAnimationComplete, setIsAnimating]);
+
+  return (
+    <div 
+      ref={containerRef} 
+      className="w-full h-full cursor-grab active:cursor-grabbing"
+      style={{ touchAction: 'none' }}
+    />
+  );
+}
