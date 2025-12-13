@@ -1,9 +1,10 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useState } from 'react';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { Airport, latLonToVector3, generateGreatCirclePoints } from '@/lib/flightCalculations';
 import earthTexture from '@/assets/earth-texture.jpg';
 import airportsData from '@/data/airports.json';
+
 interface GlobeProps {
   fromAirport: Airport | null;
   toAirport: Airport | null;
@@ -36,6 +37,12 @@ export default function Globe({
   const previousMousePosition = useRef({ x: 0, y: 0 });
   const autoRotate = useRef(true);
   const targetRotation = useRef({ x: 0, y: 0 });
+  const raycasterRef = useRef<THREE.Raycaster>(new THREE.Raycaster());
+  const mouseRef = useRef<THREE.Vector2>(new THREE.Vector2());
+  const markerToAirportMap = useRef<Map<THREE.Object3D, Airport>>(new Map());
+  
+  const [selectedAirport, setSelectedAirport] = useState<Airport | null>(null);
+  const [popupPosition, setPopupPosition] = useState<{ x: number; y: number } | null>(null);
 
   // Initialize Three.js scene
   useEffect(() => {
@@ -143,6 +150,7 @@ export default function Globe({
       const normal = position.clone().normalize();
 
       const pinGroup = new THREE.Group();
+      pinGroup.userData = { airport }; // Store airport data for click detection
 
       // Create the vertical pin line (cylinder)
       const lineGeometry = new THREE.CylinderGeometry(LINE_WIDTH, LINE_WIDTH, PIN_HEIGHT, 8);
@@ -154,8 +162,8 @@ export default function Globe({
       line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
       pinGroup.add(line);
 
-      // Create the circle head
-      const circleGeometry = new THREE.CircleGeometry(CIRCLE_RADIUS, 32);
+      // Create the circle head (make it larger for easier clicking)
+      const circleGeometry = new THREE.CircleGeometry(CIRCLE_RADIUS * 1.5, 32);
       const circleMaterial = new THREE.MeshBasicMaterial({ 
         color: BLUE_COLOR, 
         side: THREE.DoubleSide 
@@ -168,7 +176,7 @@ export default function Globe({
       pinGroup.add(circle);
 
       // Add glow ring
-      const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS, CIRCLE_RADIUS * 1.8, 32);
+      const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS * 1.5, CIRCLE_RADIUS * 2.5, 32);
       const glowMaterial = new THREE.MeshBasicMaterial({
         color: BLUE_COLOR,
         transparent: true,
@@ -179,6 +187,11 @@ export default function Globe({
       glow.position.copy(circlePos);
       glow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
       pinGroup.add(glow);
+
+      // Map all children to airport for raycasting
+      pinGroup.children.forEach(child => {
+        markerToAirportMap.current.set(child, airport);
+      });
 
       allMarkersGroup.add(pinGroup);
     });
@@ -262,6 +275,41 @@ export default function Globe({
       camera.position.z = Math.max(10, Math.min(30, camera.position.z + e.deltaY * 0.01));
     };
 
+    // Click handler for marker detection
+    const handleClick = (e: MouseEvent) => {
+      if (!containerRef.current || !cameraRef.current || !allMarkersGroupRef.current) return;
+      
+      const rect = containerRef.current.getBoundingClientRect();
+      mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouseRef.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current);
+      
+      // Get all meshes from all pin groups
+      const allMeshes: THREE.Object3D[] = [];
+      allMarkersGroupRef.current.children.forEach(pinGroup => {
+        pinGroup.children.forEach(mesh => {
+          allMeshes.push(mesh);
+        });
+      });
+
+      const intersects = raycasterRef.current.intersectObjects(allMeshes, false);
+      
+      if (intersects.length > 0) {
+        const clickedMesh = intersects[0].object;
+        const airport = markerToAirportMap.current.get(clickedMesh);
+        
+        if (airport) {
+          setSelectedAirport(airport);
+          setPopupPosition({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        }
+      } else {
+        setSelectedAirport(null);
+        setPopupPosition(null);
+      }
+    };
+
+    renderer.domElement.addEventListener('click', handleClick);
     renderer.domElement.addEventListener('mousedown', handleMouseDown);
     renderer.domElement.addEventListener('mousemove', handleMouseMove);
     renderer.domElement.addEventListener('mouseup', handleMouseUp);
@@ -302,6 +350,7 @@ export default function Globe({
     // Cleanup
     return () => {
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('click', handleClick);
       renderer.domElement.removeEventListener('mousedown', handleMouseDown);
       renderer.domElement.removeEventListener('mousemove', handleMouseMove);
       renderer.domElement.removeEventListener('mouseup', handleMouseUp);
@@ -313,6 +362,7 @@ export default function Globe({
       cancelAnimationFrame(animationFrameRef.current);
       containerRef.current?.removeChild(renderer.domElement);
       renderer.dispose();
+      markerToAirportMap.current.clear();
     };
   }, []);
 
@@ -494,10 +544,41 @@ export default function Globe({
   }, [fromAirport, toAirport, isAnimating, createMarker, onAnimationComplete, setIsAnimating]);
 
   return (
-    <div 
-      ref={containerRef} 
-      className="w-full h-full cursor-grab active:cursor-grabbing"
-      style={{ touchAction: 'none' }}
-    />
+    <div className="relative w-full h-full">
+      <div 
+        ref={containerRef} 
+        className="w-full h-full cursor-grab active:cursor-grabbing"
+        style={{ touchAction: 'none' }}
+      />
+      
+      {/* Airport Info Popup */}
+      {selectedAirport && popupPosition && (
+        <div 
+          className="absolute z-50 bg-background/95 backdrop-blur-sm border border-border rounded-lg shadow-xl p-4 min-w-[250px] pointer-events-auto"
+          style={{ 
+            left: Math.min(popupPosition.x + 10, (containerRef.current?.clientWidth || 400) - 270),
+            top: Math.min(popupPosition.y + 10, (containerRef.current?.clientHeight || 400) - 180),
+          }}
+        >
+          <button 
+            onClick={() => { setSelectedAirport(null); setPopupPosition(null); }}
+            className="absolute top-2 right-2 text-muted-foreground hover:text-foreground transition-colors"
+          >
+            ✕
+          </button>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-2xl font-bold text-primary">{selectedAirport.code}</span>
+              <span className="text-xs px-2 py-0.5 bg-primary/10 text-primary rounded-full">Airport</span>
+            </div>
+            <h3 className="font-semibold text-foreground">{selectedAirport.name}</h3>
+            <div className="text-sm text-muted-foreground space-y-1">
+              <p>📍 {selectedAirport.city}, {selectedAirport.country}</p>
+              <p>🌐 Lat: {selectedAirport.lat.toFixed(4)}°, Lon: {selectedAirport.lon.toFixed(4)}°</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
