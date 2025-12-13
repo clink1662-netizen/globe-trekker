@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import { Airport, latLonToVector3, generateGreatCirclePoints } from '@/lib/flightCalculations';
 import earthTexture from '@/assets/earth-texture.jpg';
+import airportsData from '@/data/airports.json';
 interface GlobeProps {
   fromAirport: Airport | null;
   toAirport: Airport | null;
@@ -29,6 +30,7 @@ export default function Globe({
   const flightPathRef = useRef<THREE.Line | null>(null);
   const planeRef = useRef<THREE.Mesh | null>(null);
   const markersGroupRef = useRef<THREE.Group | null>(null);
+  const allMarkersGroupRef = useRef<THREE.Group | null>(null);
   const animationFrameRef = useRef<number>(0);
   const isDragging = useRef(false);
   const previousMousePosition = useRef({ x: 0, y: 0 });
@@ -119,10 +121,67 @@ export default function Globe({
     const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial);
     scene.add(atmosphere);
 
-    // Markers group
+    // Markers group for selected flight route
     const markersGroup = new THREE.Group();
     scene.add(markersGroup);
     markersGroupRef.current = markersGroup;
+
+    // All airports markers group (always visible)
+    const allMarkersGroup = new THREE.Group();
+    globe.add(allMarkersGroup); // Add to globe so they rotate with it
+    allMarkersGroupRef.current = allMarkersGroup;
+
+    // Create pin markers for all airports
+    const BLUE_COLOR = 0x3b82f6;
+    const PIN_HEIGHT = 0.4;
+    const CIRCLE_RADIUS = 0.1;
+    const LINE_WIDTH = 0.02;
+
+    (airportsData as Airport[]).forEach((airport) => {
+      const [x, y, z] = latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS);
+      const position = new THREE.Vector3(x, y, z);
+      const normal = position.clone().normalize();
+
+      const pinGroup = new THREE.Group();
+
+      // Create the vertical pin line (cylinder)
+      const lineGeometry = new THREE.CylinderGeometry(LINE_WIDTH, LINE_WIDTH, PIN_HEIGHT, 8);
+      const lineMaterial = new THREE.MeshBasicMaterial({ color: BLUE_COLOR });
+      const line = new THREE.Mesh(lineGeometry, lineMaterial);
+      
+      const lineCenter = position.clone().add(normal.clone().multiplyScalar(PIN_HEIGHT / 2));
+      line.position.copy(lineCenter);
+      line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+      pinGroup.add(line);
+
+      // Create the circle head
+      const circleGeometry = new THREE.CircleGeometry(CIRCLE_RADIUS, 32);
+      const circleMaterial = new THREE.MeshBasicMaterial({ 
+        color: BLUE_COLOR, 
+        side: THREE.DoubleSide 
+      });
+      const circle = new THREE.Mesh(circleGeometry, circleMaterial);
+      
+      const circlePos = position.clone().add(normal.clone().multiplyScalar(PIN_HEIGHT));
+      circle.position.copy(circlePos);
+      circle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      pinGroup.add(circle);
+
+      // Add glow ring
+      const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS, CIRCLE_RADIUS * 1.8, 32);
+      const glowMaterial = new THREE.MeshBasicMaterial({
+        color: BLUE_COLOR,
+        transparent: true,
+        opacity: 0.4,
+        side: THREE.DoubleSide,
+      });
+      const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+      glow.position.copy(circlePos);
+      glow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      pinGroup.add(glow);
+
+      allMarkersGroup.add(pinGroup);
+    });
 
     // Stars background
     const starsGeometry = new THREE.BufferGeometry();
