@@ -257,35 +257,65 @@ export default function Globe({
     };
   }, []);
 
-  // Create marker for airport
-  const createMarker = useCallback((airport: Airport, color: number) => {
-    const [x, y, z] = latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS);
-
-    // Outer glow
-    const glowGeometry = new THREE.SphereGeometry(0.12, 16, 16);
-    const glowMaterial = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.4,
-    });
-    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
-    glow.position.set(x, y, z);
-
-    // Inner point
-    const pointGeometry = new THREE.SphereGeometry(0.06, 16, 16);
-    const pointMaterial = new THREE.MeshBasicMaterial({ color });
-    const point = new THREE.Mesh(pointGeometry, pointMaterial);
-    point.position.set(x, y, z);
+  // Create pin marker for airport (blue circle with vertical line)
+  const createMarker = useCallback((airport: Airport) => {
+    const position = new THREE.Vector3(...latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS));
+    const normal = position.clone().normalize();
+    
+    const PIN_HEIGHT = 0.35;
+    const CIRCLE_RADIUS = 0.08;
+    const LINE_WIDTH = 0.015;
+    const BLUE_COLOR = 0x3b82f6;
 
     const group = new THREE.Group();
-    group.add(glow);
-    group.add(point);
 
-    // Pulse animation
+    // Create the vertical pin line (cylinder)
+    const lineGeometry = new THREE.CylinderGeometry(LINE_WIDTH, LINE_WIDTH, PIN_HEIGHT, 8);
+    const lineMaterial = new THREE.MeshBasicMaterial({ color: BLUE_COLOR });
+    const line = new THREE.Mesh(lineGeometry, lineMaterial);
+    
+    // Position line: starts at globe surface, extends outward
+    const lineCenter = position.clone().add(normal.clone().multiplyScalar(PIN_HEIGHT / 2));
+    line.position.copy(lineCenter);
+    
+    // Orient line to point outward from globe center
+    line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+    group.add(line);
+
+    // Create the circle head (torus for ring effect, or disc)
+    const circleGeometry = new THREE.CircleGeometry(CIRCLE_RADIUS, 32);
+    const circleMaterial = new THREE.MeshBasicMaterial({ 
+      color: BLUE_COLOR, 
+      side: THREE.DoubleSide 
+    });
+    const circle = new THREE.Mesh(circleGeometry, circleMaterial);
+    
+    // Position circle at top of pin
+    const circlePos = position.clone().add(normal.clone().multiplyScalar(PIN_HEIGHT));
+    circle.position.copy(circlePos);
+    
+    // Orient circle to face outward (perpendicular to globe surface)
+    circle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    group.add(circle);
+
+    // Add outer glow ring for visibility
+    const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS, CIRCLE_RADIUS * 1.8, 32);
+    const glowMaterial = new THREE.MeshBasicMaterial({
+      color: BLUE_COLOR,
+      transparent: true,
+      opacity: 0.4,
+      side: THREE.DoubleSide,
+    });
+    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+    glow.position.copy(circlePos);
+    glow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    group.add(glow);
+
+    // Pulse animation on glow
     gsap.to(glow.scale, {
-      x: 1.5,
-      y: 1.5,
-      z: 1.5,
+      x: 1.4,
+      y: 1.4,
+      z: 1.4,
       duration: 1,
       repeat: -1,
       yoyo: true,
@@ -318,8 +348,8 @@ export default function Globe({
     if (!fromAirport || !toAirport) return;
 
     // Add markers
-    const fromMarker = createMarker(fromAirport, 0x22c55e);
-    const toMarker = createMarker(toAirport, 0xef4444);
+    const fromMarker = createMarker(fromAirport);
+    const toMarker = createMarker(toAirport);
     markersGroupRef.current.add(fromMarker);
     markersGroupRef.current.add(toMarker);
 
