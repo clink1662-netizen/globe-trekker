@@ -259,12 +259,13 @@ export default function Globe({
 
   // Create pin marker for airport (blue circle with vertical line)
   const createMarker = useCallback((airport: Airport) => {
-    const position = new THREE.Vector3(...latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS));
+    const [x, y, z] = latLonToVector3(airport.lat, airport.lon, GLOBE_RADIUS);
+    const position = new THREE.Vector3(x, y, z);
     const normal = position.clone().normalize();
     
-    const PIN_HEIGHT = 0.35;
-    const CIRCLE_RADIUS = 0.08;
-    const LINE_WIDTH = 0.015;
+    const PIN_HEIGHT = 0.5;
+    const CIRCLE_RADIUS = 0.12;
+    const LINE_WIDTH = 0.025;
     const BLUE_COLOR = 0x3b82f6;
 
     const group = new THREE.Group();
@@ -282,7 +283,7 @@ export default function Globe({
     line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
     group.add(line);
 
-    // Create the circle head (torus for ring effect, or disc)
+    // Create the circle head (filled disc)
     const circleGeometry = new THREE.CircleGeometry(CIRCLE_RADIUS, 32);
     const circleMaterial = new THREE.MeshBasicMaterial({ 
       color: BLUE_COLOR, 
@@ -299,11 +300,11 @@ export default function Globe({
     group.add(circle);
 
     // Add outer glow ring for visibility
-    const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS, CIRCLE_RADIUS * 1.8, 32);
+    const glowGeometry = new THREE.RingGeometry(CIRCLE_RADIUS, CIRCLE_RADIUS * 2, 32);
     const glowMaterial = new THREE.MeshBasicMaterial({
       color: BLUE_COLOR,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.5,
       side: THREE.DoubleSide,
     });
     const glow = new THREE.Mesh(glowGeometry, glowMaterial);
@@ -313,15 +314,16 @@ export default function Globe({
 
     // Pulse animation on glow
     gsap.to(glow.scale, {
-      x: 1.4,
-      y: 1.4,
-      z: 1.4,
+      x: 1.5,
+      y: 1.5,
+      z: 1.5,
       duration: 1,
       repeat: -1,
       yoyo: true,
       ease: 'sine.inOut',
     });
 
+    console.log('Created marker for:', airport.code, 'at position:', x, y, z);
     return group;
   }, []);
 
