@@ -2,7 +2,7 @@ import { useRef, useEffect, useCallback, useState } from 'react';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { Airport, latLonToVector3, generateGreatCirclePoints } from '@/lib/flightCalculations';
-import earthTexture from '@/assets/earth-texture.jpg';
+import earthTexture from '@/assets/earth-map.jpg';
 import airportsData from '@/data/airports.json';
 
 interface GlobeProps {
@@ -86,20 +86,19 @@ export default function Globe({
     backLight.position.set(-5, -3, -5);
     scene.add(backLight);
 
-    // Create globe with custom colors (white land, light blue water)
+    // Create globe with Earth texture - white land, light blue water
     const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, SEGMENTS, SEGMENTS);
     
-    // Load Earth texture to use as a mask for land vs water
     const textureLoader = new THREE.TextureLoader();
     const earthMap = textureLoader.load(earthTexture);
     earthMap.colorSpace = THREE.SRGBColorSpace;
     
-    // Custom shader for white land and light blue water
+    // Shader to convert Earth texture to white land and light blue water
     const globeMaterial = new THREE.ShaderMaterial({
       uniforms: {
         earthTexture: { value: earthMap },
-        landColor: { value: new THREE.Color(0xffffff) }, // White
-        waterColor: { value: new THREE.Color(0x87ceeb) }, // Light blue
+        landColor: { value: new THREE.Color(0xffffff) },
+        waterColor: { value: new THREE.Color(0x7dd3fc) },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -118,26 +117,23 @@ export default function Globe({
         varying vec3 vNormal;
         
         void main() {
-          vec4 texColor = texture2D(earthTexture, vUv);
+          vec4 tex = texture2D(earthTexture, vUv);
           
-          // Detect water by checking if blue channel dominates or if it's a dark blue area
-          float blueRatio = texColor.b / (texColor.r + texColor.g + texColor.b + 0.001);
-          float greenRatio = texColor.g / (texColor.r + texColor.g + texColor.b + 0.001);
+          // Blue marble texture: oceans are deep blue, land is green/brown/white
+          // Detect ocean by high blue and low red/green ratio
+          float isOcean = step(tex.r + tex.g, tex.b * 1.8);
           
-          // Water detection: high blue ratio or dark areas that are bluish
-          float isWater = smoothstep(0.35, 0.45, blueRatio);
+          // Also catch lighter blue areas
+          float blueish = step(0.3, tex.b) * step(tex.r, 0.45) * step(tex.g, 0.55);
+          isOcean = max(isOcean, blueish);
           
-          // Also consider very dark areas as water (deep ocean)
-          float darkness = 1.0 - (texColor.r + texColor.g + texColor.b) / 3.0;
-          isWater = max(isWater, smoothstep(0.6, 0.8, darkness) * step(texColor.r, texColor.b + 0.1));
+          vec3 color = mix(landColor, waterColor, isOcean);
           
-          vec3 finalColor = mix(landColor, waterColor, isWater);
+          // Lighting
+          float light = dot(vNormal, normalize(vec3(1.0, 0.5, 1.0)));
+          light = 0.5 + 0.5 * light;
           
-          // Add simple lighting
-          float light = dot(vNormal, normalize(vec3(1.0, 1.0, 1.0)));
-          light = clamp(light, 0.4, 1.0);
-          
-          gl_FragColor = vec4(finalColor * light, 1.0);
+          gl_FragColor = vec4(color * light, 1.0);
         }
       `,
     });
