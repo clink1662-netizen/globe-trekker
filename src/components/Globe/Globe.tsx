@@ -2,7 +2,7 @@ import { useRef, useEffect, useCallback, useState } from 'react';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { Airport, latLonToVector3, generateGreatCirclePoints } from '@/lib/flightCalculations';
-import earthTexture from '@/assets/earth-texture.jpg';
+
 import airportsData from '@/data/airports.json';
 
 interface GlobeProps {
@@ -86,23 +86,28 @@ export default function Globe({
     backLight.position.set(-5, -3, -5);
     scene.add(backLight);
 
-    // Create globe with Earth texture
+    // Create globe with light blue water color
     const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, SEGMENTS, SEGMENTS);
     
-    // Load Earth texture
-    const textureLoader = new THREE.TextureLoader();
-    const earthMap = textureLoader.load(earthTexture);
-    earthMap.colorSpace = THREE.SRGBColorSpace;
-    
     const globeMaterial = new THREE.MeshPhongMaterial({
-      map: earthMap,
-      bumpScale: 0.05,
-      shininess: 5,
+      color: 0x87CEEB, // Light blue for water
+      shininess: 30,
     });
 
     const globe = new THREE.Mesh(globeGeometry, globeMaterial);
     scene.add(globe);
     globeRef.current = globe;
+
+    // Add white wireframe overlay to suggest land/continents
+    const wireframeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS * 1.002, 32, 32);
+    const wireframeMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.15,
+    });
+    const wireframe = new THREE.Mesh(wireframeGeometry, wireframeMaterial);
+    globe.add(wireframe);
 
     // Add atmosphere glow
     const atmosphereGeometry = new THREE.SphereGeometry(GLOBE_RADIUS * 1.15, SEGMENTS, SEGMENTS);
