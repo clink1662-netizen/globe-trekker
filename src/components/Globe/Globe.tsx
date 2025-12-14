@@ -119,17 +119,23 @@ export default function Globe({
         
         void main() {
           vec4 texColor = texture2D(earthTexture, vUv);
-          // Use luminance to determine land vs water (darker = water, lighter = land)
-          float luminance = 0.299 * texColor.r + 0.587 * texColor.g + 0.114 * texColor.b;
           
-          // Threshold to separate land from water
-          float isLand = smoothstep(0.2, 0.35, luminance);
+          // Detect water by checking if blue channel dominates or if it's a dark blue area
+          float blueRatio = texColor.b / (texColor.r + texColor.g + texColor.b + 0.001);
+          float greenRatio = texColor.g / (texColor.r + texColor.g + texColor.b + 0.001);
           
-          vec3 finalColor = mix(waterColor, landColor, isLand);
+          // Water detection: high blue ratio or dark areas that are bluish
+          float isWater = smoothstep(0.35, 0.45, blueRatio);
+          
+          // Also consider very dark areas as water (deep ocean)
+          float darkness = 1.0 - (texColor.r + texColor.g + texColor.b) / 3.0;
+          isWater = max(isWater, smoothstep(0.6, 0.8, darkness) * step(texColor.r, texColor.b + 0.1));
+          
+          vec3 finalColor = mix(landColor, waterColor, isWater);
           
           // Add simple lighting
           float light = dot(vNormal, normalize(vec3(1.0, 1.0, 1.0)));
-          light = clamp(light, 0.3, 1.0);
+          light = clamp(light, 0.4, 1.0);
           
           gl_FragColor = vec4(finalColor * light, 1.0);
         }
