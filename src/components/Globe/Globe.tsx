@@ -86,18 +86,54 @@ export default function Globe({
     backLight.position.set(-5, -3, -5);
     scene.add(backLight);
 
-    // Create globe with Earth texture
+    // Create globe with custom colors (white land, light blue water)
     const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, SEGMENTS, SEGMENTS);
     
-    // Load Earth texture
+    // Load Earth texture to use as a mask for land vs water
     const textureLoader = new THREE.TextureLoader();
     const earthMap = textureLoader.load(earthTexture);
     earthMap.colorSpace = THREE.SRGBColorSpace;
     
-    const globeMaterial = new THREE.MeshPhongMaterial({
-      map: earthMap,
-      bumpScale: 0.05,
-      shininess: 5,
+    // Custom shader for white land and light blue water
+    const globeMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        earthTexture: { value: earthMap },
+        landColor: { value: new THREE.Color(0xffffff) }, // White
+        waterColor: { value: new THREE.Color(0x87ceeb) }, // Light blue
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        void main() {
+          vUv = uv;
+          vNormal = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D earthTexture;
+        uniform vec3 landColor;
+        uniform vec3 waterColor;
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        
+        void main() {
+          vec4 texColor = texture2D(earthTexture, vUv);
+          // Use luminance to determine land vs water (darker = water, lighter = land)
+          float luminance = 0.299 * texColor.r + 0.587 * texColor.g + 0.114 * texColor.b;
+          
+          // Threshold to separate land from water
+          float isLand = smoothstep(0.2, 0.35, luminance);
+          
+          vec3 finalColor = mix(waterColor, landColor, isLand);
+          
+          // Add simple lighting
+          float light = dot(vNormal, normalize(vec3(1.0, 1.0, 1.0)));
+          light = clamp(light, 0.3, 1.0);
+          
+          gl_FragColor = vec4(finalColor * light, 1.0);
+        }
+      `,
     });
 
     const globe = new THREE.Mesh(globeGeometry, globeMaterial);
